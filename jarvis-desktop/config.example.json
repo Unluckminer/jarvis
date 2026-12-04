@@ -1,0 +1,10 @@
+{
+  "server": "ws://100.x.y.z:8765/ws",
+  "token": "dasselbe-token-wie-in-der-pi-.env",
+  "hotkey": "Control+Alt+Space",
+  "lookHotkey": "Control+Alt+C",
+  "stopHotkey": "Control+Alt+K",
+  "corner": "bottom-right",
+  "confirmShell": true,
+  "autoScreenDetect": true
+}

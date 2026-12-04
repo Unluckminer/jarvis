@@ -1,0 +1,17 @@
+# Hinweis: Wird nicht mehr benoetigt - pi-setup.sh erzeugt den Dienst automatisch mit den richtigen Pfaden.
+# Autostart auf dem Pi (optional). Benutzername/Pfade anpassen!
+# sudo cp jarvis.service /etc/systemd/system/ && sudo systemctl enable --now jarvis
+[Unit]
+Description=JARVIS Server
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/jarvis-pi
+ExecStart=/home/pi/jarvis-pi/.venv/bin/python server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

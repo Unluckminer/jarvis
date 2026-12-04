@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="hud" id="hud">
+    <header class="top drag">
+      <div class="orb" id="orb" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+      <div class="id">
+        <strong>Jarvis</strong>
+        <span id="conn" class="conn off">getrennt</span>
+      </div>
+      <div class="tools nodrag">
+        <button id="look" class="tool" title="Cursor-Blick für den nächsten Befehl (Strg+Alt+C)" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+        </button>
+        <button id="stop" class="tool danger" title="Alle Sub-Agenten stoppen (Strg+Alt+K)">
+          <svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></svg>
+        </button>
+        <button id="hide" class="tool" title="Ausblenden (Strg+Alt+Leertaste)">
+          <svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="agents" id="agents" aria-label="Sub-Agenten" hidden>
+      <div id="agentList" class="agent-list"></div>
+    </section>
+
+    <main class="chat" id="chat" aria-live="polite"></main>
+
+    <footer class="input">
+      <span class="lookflag" id="lookflag" hidden>Cursor-Blick aktiv</span>
+      <div class="row">
+        <input id="inp" type="text" placeholder="Was soll ich tun?" autocomplete="off" spellcheck="false">
+        <button id="send" title="Senden (Enter)"><svg viewBox="0 0 24 24"><path d="M4 12h14M13 6l6 6-6 6"/></svg></button>
+      </div>
+    </footer>
+
+    <div class="modal" id="modal" hidden>
+      <div class="card">
+        <p>Jarvis will diesen PowerShell-Befehl ausführen:</p>
+        <pre id="modalCmd"></pre>
+        <div class="btns">
+          <button id="deny">Ablehnen</button>
+          <button id="allow" class="primary">Ausführen</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>

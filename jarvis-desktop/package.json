@@ -1,0 +1,30 @@
+{
+  "name": "jarvis-desktop",
+  "version": "1.0.0",
+  "description": "JARVIS HUD für den Laptop",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "ws": "^8.18.0",
+    "electron": "^33.0.0"
+  },
+  "optionalDependencies": {
+    "@nut-tree-fork/nut-js": "^4.2.0"
+  },
+  "devDependencies": {
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "local.jarvis.desktop",
+    "files": [
+      "**/*",
+      "!config.json"
+    ],
+    "win": {
+      "target": "portable"
+    }
+  }
+}

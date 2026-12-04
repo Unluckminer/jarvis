@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Jarvis Setup</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="logo">J.A.R.V.I.S</div>
+      <div class="sub">Installer &amp; Updater</div>
+    </header>
+
+    <section id="settings" hidden>
+      <h2>Einstellungen</h2>
+      <p class="hint" id="settings-hint">Das brauchst du nur einmal einzutragen.</p>
+      <label>GitHub-Repository <span>benutzername/repository</span>
+        <input id="f-repo" placeholder="jonas/jarvis" autocomplete="off">
+      </label>
+      <label>Branch <span>meist "main"</span>
+        <input id="f-branch" placeholder="main" autocomplete="off">
+      </label>
+      <label>GitHub-Token <span>nur bei PRIVATEM Repo nötig, sonst leer lassen</span>
+        <input id="f-gh" type="password" autocomplete="off">
+      </label>
+      <label>Raspberry Pi – Tailscale-IP <span>z. B. 100.64.12.34</span>
+        <input id="f-server" placeholder="100.x.y.z" autocomplete="off">
+      </label>
+      <label>Jarvis-Token <span>derselbe wie JARVIS_TOKEN auf dem Pi (das Pi-Setup zeigt ihn dir an)</span>
+        <input id="f-token" type="password" autocomplete="off">
+      </label>
+      <div id="settings-msg" class="msg"></div>
+      <div class="buttons"><button id="b-save" class="primary">Speichern &amp; installieren</button></div>
+    </section>
+
+    <section id="progress">
+      <ul id="steps">
+        <li data-step="settings"><i></i><b>Einstellungen</b><em></em></li>
+        <li data-step="check"><i></i><b>Nach Update suchen</b><em></em></li>
+        <li data-step="node"><i></i><b>Node.js</b><em></em></li>
+        <li data-step="install"><i></i><b>Jarvis installieren</b><em></em></li>
+        <li data-step="start"><i></i><b>Jarvis starten</b><em></em></li>
+      </ul>
+      <div class="bar"><div id="barfill"></div></div>
+      <div id="detail" class="detail"></div>
+      <div id="done" class="done" hidden></div>
+      <pre id="log"></pre>
+    </section>
+
+    <section id="error" hidden>
+      <h2 id="e-title"></h2>
+      <p class="label">Was ist passiert?</p><p id="e-what"></p>
+      <p class="label">Was kannst du tun?</p><p id="e-fix"></p>
+      <details><summary>Technische Details</summary><pre id="e-details"></pre></details>
+      <div class="buttons">
+        <button id="b-retry" class="primary">Erneut versuchen</button>
+        <button id="b-settings" hidden>Einstellungen ändern</button>
+        <button id="b-force">Neu installieren</button>
+        <button id="b-log">Log öffnen</button>
+        <button id="b-quit">Schließen</button>
+      </div>
+    </section>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>
