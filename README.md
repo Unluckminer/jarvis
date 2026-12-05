@@ -44,6 +44,8 @@ Autostart: Datei `jarvis.service` anpassen (Benutzername/Pfad), dann
 - Strg+Alt+K          Notbremse: alle Sub-Agenten stoppen
 - Der Cursor-Blick löst auch automatisch aus bei Wörtern wie "hier", "dort", "Cursor", "Bildschirm" (abschaltbar: "autoScreenDetect": false)
 - Der Cursor wird nur lokal im Speicher gemerkt, nichts wird dauerhaft gesendet.
+- Fenster: Titelleiste ziehen = verschieben, am Bildschirmrand rastet es magnetisch ein (Menü wandert dann zur Innenseite), Doppelklick/Maximieren = Vollbild (Menü skaliert mit). Minimieren legt Jarvis in die Taskleiste, Schließen beendet Jarvis.
+- Tabs: Chat (Sub-Agent-Netz, Hover = Aufgabe/Status) · Netz (Scan = einmalig PC, Pi, aktives Fenster, Cursor, Dienste; nur lokal) · Tools (Cursor-Tracking, Dateizugriff, Shell mit Bestätigung; bleibt gespeichert) · Modelle (Groq/NVIDIA NIM getrennt für Haupt-Agent und Sub-Agenten; wirkt sofort, die .env-Kette bleibt Fallback).
 
 ## Sicherheit
 - PowerShell-Befehle (run_command) müssen immer von dir im HUD bestätigt werden ("confirmShell": true).

@@ -40,6 +40,9 @@ Aktionen:
 - {"type":"scroll","amount":-300}                   positiv = hoch, negativ = runter
 - {"type":"wait","seconds":1}
 - {"type":"run_command","command":"..."}           PowerShell, der Nutzer muss bestätigen
+- {"type":"list_dir","path":"~/Downloads"}           Ordner auflisten (nur wenn Dateizugriff erlaubt)
+- {"type":"read_file","path":"..."}                  Textdatei lesen (erste ~1200 Zeichen)
+- {"type":"write_file","path":"...","text":"..."}    Datei schreiben, der Nutzer muss bestätigen
 - {"type":"look","question":"..."}                 kleiner Screenshot um den Cursor, nur wenn unbedingt nötig (noch {looks} erlaubt)
 - {"type":"done","summary":"Ergebnis für den Nutzer"}
 Regeln: Nach open_url/open_app kurz wait. Koordinaten nur nutzen, wenn du sie sicher kennst (z. B. Cursor-Position). Bevorzuge Tastatur-Shortcuts. Keine zerstörerischen Befehle. Wenn fertig oder blockiert: done."""
@@ -210,6 +213,6 @@ class Session:
                         result = "FEHLER: Screenshot fehlgeschlagen."
             else:
                 r = await self.do(act)
-                result = ("OK: " if r.get("ok") else "FEHLER: ") + str(r.get("output", ""))[:500]
+                result = ("OK: " if r.get("ok") else "FEHLER: ") + str(r.get("output", ""))[:1200]
             msgs.append({"role": "user", "content": "Ergebnis: " + result})
         return "Abgebrochen: Schrittlimit erreicht."

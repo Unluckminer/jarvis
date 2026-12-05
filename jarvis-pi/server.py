@@ -11,10 +11,30 @@ load_dotenv()
 import uvicorn  # noqa: E402
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect  # noqa: E402
 
+import modelprefs  # noqa: E402
+import sysinfo  # noqa: E402
 from agents import Session  # noqa: E402
 
 app = FastAPI(title="JARVIS")
 TOKEN = os.getenv("JARVIS_TOKEN", "")
+
+
+async def send_models(session: Session):
+    catalog, keys = await modelprefs.catalog()
+    await session.send({"type": "models", "prefs": modelprefs.get_prefs(), "catalog": catalog, "keys": keys,
+                        "defaults": {"main": modelprefs.env_default("MAIN_MODELS"), "agent": modelprefs.env_default("AGENT_MODELS")}})
+
+
+async def set_models(session: Session, msg: dict):
+    try:
+        modelprefs.set_pref(str(msg.get("role")), str(msg.get("provider")), str(msg.get("model") or ""))
+    except (ValueError, OSError) as e:
+        await session.send({"type": "error", "text": f"Modellwahl nicht gespeichert: {e}"})
+    await send_models(session)
+
+
+async def send_sysinfo(session: Session):
+    await session.send({"type": "sysinfo", "data": await sysinfo.snapshot()})
 
 
 @app.get("/health")
@@ -40,6 +60,12 @@ async def ws_endpoint(ws: WebSocket):
                 asyncio.create_task(session.handle_command(msg))
             elif kind == "action_result":
                 session.resolve(msg)
+            elif kind == "sysinfo":
+                asyncio.create_task(send_sysinfo(session))
+            elif kind == "models_get":
+                asyncio.create_task(send_models(session))
+            elif kind == "models_set":
+                asyncio.create_task(set_models(session, msg))
             elif kind == "stop":
                 session.stop_all()
                 await session.send({"type": "status", "text": "Alle Sub-Agenten gestoppt."})

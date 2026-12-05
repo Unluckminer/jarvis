@@ -9,12 +9,16 @@ load_dotenv()
 
 import litellm  # noqa: E402
 
+import modelprefs  # noqa: E402
+
 litellm.drop_params = True
 litellm.suppress_debug_info = True
 
 
 def model_list(env_name: str) -> list[str]:
-    return [m.strip() for m in os.getenv(env_name, "").split(",") if m.strip()]
+    base = [m.strip() for m in os.getenv(env_name, "").split(",") if m.strip()]
+    chosen = modelprefs.override(env_name)  # im HUD gewählt -> zuerst, .env-Kette bleibt als Fallback
+    return [chosen] + [m for m in base if m != chosen] if chosen else base
 
 
 async def chat(env_name: str, messages: list[dict], temperature: float = 0.3, max_tokens: int = 1200) -> str:

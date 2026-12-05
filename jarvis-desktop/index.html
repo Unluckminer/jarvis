@@ -7,43 +7,94 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="hud" id="hud">
-    <header class="top drag">
+  <div class="hud" id="hud" data-dock="top" data-snap="">
+    <header class="top" id="top">
       <div class="orb" id="orb" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
       <div class="id">
         <strong>Jarvis</strong>
         <span id="conn" class="conn off">getrennt</span>
       </div>
-      <div class="tools nodrag">
+      <div class="tools">
         <button id="look" class="tool" title="Cursor-Blick für den nächsten Befehl (Strg+Alt+C)" aria-pressed="false">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
         </button>
         <button id="stop" class="tool danger" title="Alle Sub-Agenten stoppen (Strg+Alt+K)">
           <svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></svg>
         </button>
-        <button id="hide" class="tool" title="Ausblenden (Strg+Alt+Leertaste)">
-          <svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
+      </div>
+      <div class="wctl">
+        <button id="wMin" class="wb" title="Minimieren" aria-label="Minimieren"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+        <button id="wMax" class="wb" title="Maximieren" aria-label="Maximieren">
+          <svg class="ic-max" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1"/></svg>
+          <svg class="ic-rest" viewBox="0 0 24 24"><rect x="5.5" y="9.5" width="9" height="9" rx="1"/><path d="M9.5 9.5v-3h9v9h-3"/></svg>
         </button>
+        <button id="wClose" class="wb close" title="Schließen" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
       </div>
     </header>
 
-    <section class="agents" id="agents" aria-label="Sub-Agenten" hidden>
-      <div id="agentList" class="agent-list"></div>
-    </section>
+    <div class="shell" id="shell">
+      <nav class="nav" id="nav" role="tablist" aria-label="Menü" aria-orientation="horizontal">
+        <button class="tab" role="tab" data-tab="chat" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 4v-4H4z"/></svg><span>Chat</span></button>
+        <button class="tab" role="tab" data-tab="net" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M8 7.2l8-1M7 9l4 7M17 8l-4 8"/></svg><span>Netz</span></button>
+        <button class="tab" role="tab" data-tab="tools" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg><span>Tools</span></button>
+        <button class="tab" role="tab" data-tab="models" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg><span>Modelle</span></button>
+      </nav>
 
-    <main class="chat" id="chat" aria-live="polite"></main>
+      <div class="views">
+        <!-- Chat -->
+        <section class="view chatview" id="v-chat">
+          <div class="swarm idle" id="swarm"><canvas id="swarmCv"></canvas><div class="tip" id="swarmTip" hidden></div></div>
+          <main class="chat" id="chat" aria-live="polite"></main>
+          <footer class="input">
+            <span class="lookflag" id="lookflag" hidden>Cursor-Blick aktiv</span>
+            <div class="row">
+              <input id="inp" type="text" placeholder="Was soll ich tun?" autocomplete="off" spellcheck="false">
+              <button id="send" title="Senden (Enter)"><svg viewBox="0 0 24 24"><path d="M4 12h14M13 6l6 6-6 6"/></svg></button>
+            </div>
+          </footer>
+        </section>
 
-    <footer class="input">
-      <span class="lookflag" id="lookflag" hidden>Cursor-Blick aktiv</span>
-      <div class="row">
-        <input id="inp" type="text" placeholder="Was soll ich tun?" autocomplete="off" spellcheck="false">
-        <button id="send" title="Senden (Enter)"><svg viewBox="0 0 24 24"><path d="M4 12h14M13 6l6 6-6 6"/></svg></button>
+        <!-- Netz -->
+        <section class="view netview" id="v-net" hidden>
+          <div class="netbar">
+            <button id="scan" class="btn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 12l5-5"/><circle cx="12" cy="12" r="1.2"/></svg><span>Scan</span></button>
+            <span class="meta" id="scanMeta"></span>
+          </div>
+          <div class="graph" id="netBox"><canvas id="netCv"></canvas><div class="tip" id="netTip" hidden></div></div>
+        </section>
+
+        <!-- Tools -->
+        <section class="view toolsview" id="v-tools" hidden>
+          <ul class="toggles">
+            <li><div class="lbl"><strong>Cursor-Tracking</strong><small>Position lokal merken</small></div><button class="sw" role="switch" aria-checked="true" data-perm="cursor" aria-label="Cursor-Tracking"></button></li>
+            <li><div class="lbl"><strong>Dateizugriff</strong><small>Lesen · Schreiben mit Bestätigung</small></div><button class="sw" role="switch" aria-checked="true" data-perm="files" aria-label="Dateizugriff"></button></li>
+            <li><div class="lbl"><strong>Shell-Befehle</strong><small id="shellTag">mit Bestätigung</small></div><button class="sw" role="switch" aria-checked="true" data-perm="shell" aria-label="Shell-Befehle"></button></li>
+          </ul>
+        </section>
+
+        <!-- Modelle -->
+        <section class="view modelsview" id="v-models" hidden>
+          <div class="mrow" id="m-main" data-role="main">
+            <div class="mhead"><strong>Haupt-Agent</strong><span class="cur" id="cur-main">–</span></div>
+            <div class="seg" role="group" aria-label="Anbieter Haupt-Agent">
+              <button data-prov="groq">Groq</button><button data-prov="nvidia_nim">NVIDIA NIM</button>
+            </div>
+            <select aria-label="Modell Haupt-Agent"></select>
+          </div>
+          <div class="mrow" id="m-agent" data-role="agent">
+            <div class="mhead"><strong>Sub-Agenten</strong><span class="cur" id="cur-agent">–</span></div>
+            <div class="seg" role="group" aria-label="Anbieter Sub-Agenten">
+              <button data-prov="groq">Groq</button><button data-prov="nvidia_nim">NVIDIA NIM</button>
+            </div>
+            <select aria-label="Modell Sub-Agenten"></select>
+          </div>
+        </section>
       </div>
-    </footer>
+    </div>
 
     <div class="modal" id="modal" hidden>
       <div class="card">
-        <p>Jarvis will diesen PowerShell-Befehl ausführen:</p>
+        <p id="modalTitle">Jarvis will diesen PowerShell-Befehl ausführen:</p>
         <pre id="modalCmd"></pre>
         <div class="btns">
           <button id="deny">Ablehnen</button>
@@ -52,6 +103,7 @@
       </div>
     </div>
   </div>
+  <script src="graph.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>
