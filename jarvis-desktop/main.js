@@ -104,9 +104,6 @@ function hasNeighbor(d, side) {
   neighborCache.set(key, res);
   return res;
 }
-screen.on('display-added', () => neighborCache.clear());
-screen.on('display-removed', () => neighborCache.clear());
-screen.on('display-metrics-changed', () => neighborCache.clear());
 
 // Rastet an Außenkanten des Arbeitsbereichs ein (Kanten zu Nachbar-Monitoren bleiben frei).
 function magnet(x, y, d) {
@@ -448,8 +445,15 @@ ipcMain.handle('pi', (_e, msg) => {
 });
 
 // ---------- Start ----------
+// ---------- Start ----------
 if (!app.requestSingleInstanceLock()) app.quit();
 app.whenReady().then(() => {
+  // NUR DIESE 3 ZEILEN NEU HINZUFÜGEN (und oben unter hasNeighbor löschen):
+  screen.on('display-added', () => neighborCache.clear());
+  screen.on('display-removed', () => neighborCache.clear());
+  screen.on('display-metrics-changed', () => neighborCache.clear());
+
+  // ALLES HIERUNTER BLEIBT GENAU SO WIE ES WAR:
   loadSettings();
   createWindow();
   startCursorTracking();
