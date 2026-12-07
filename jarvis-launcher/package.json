@@ -1,6 +1,6 @@
 {
   "name": "jarvis-launcher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Jarvis Installer & Auto-Updater",
   "main": "main.js",
   "author": "Jonas",

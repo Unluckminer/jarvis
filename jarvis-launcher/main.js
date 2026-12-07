@@ -4,8 +4,10 @@
  *
  * Bei JEDEM Start:
  *  1. fragt GitHub nach dem neuesten Commit deines Repos
- *  2. ist er neu -> alte Installation löschen, Code neu laden, Node/Electron/npm-Pakete neu installieren
- *  3. startet Jarvis
+ *  2. ist er neu -> neue Version in einen NEUEN Ordner (apps/<version>) laden und installieren
+ *  3. erst wenn alles fertig ist, zeigt der Launcher auf den neuen Ordner und startet Jarvis
+ *  4. alte Versionen werden danach im Hintergrund gelöscht; hält Windows sie noch fest, ist das egal
+ *     (nächster Start versucht es erneut). Ein Ordner, in dem Jarvis läuft, wird NIE gelöscht.
  *
  * Bleibt erhalten (damit du nichts neu eingeben musst): data/ (Einstellungen, Token) und das portable Node.js.
  */
@@ -23,7 +25,8 @@ if (!gotLock) app.quit();
 const ROOT = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'JarvisHUD');
 const P = {
   root: ROOT,
-  app: path.join(ROOT, 'app'),
+  app: path.join(ROOT, 'app'), // ALT (bis Version 1.0): wird beim ersten Update aufgeräumt
+  apps: path.join(ROOT, 'apps'), // NEU: pro Version ein eigener Ordner
   node: path.join(ROOT, 'node'),
   data: path.join(ROOT, 'data'),
   logs: path.join(ROOT, 'logs'),
@@ -108,8 +111,8 @@ function describeError(e) {
   if (isNetErr(e)) return netError(e, 'https://github.com');
   if (['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes(code)) return new LauncherError(
     'Dateien sind gesperrt',
-    'Windows erlaubt dem Launcher nicht, Dateien zu ändern/löschen. Fast immer hält Jarvis selbst, ein anderes Programm (z. B. der Explorer im Ordner) oder dein Virenscanner die Dateien offen.',
-    `Schließe Jarvis (Tray/Task-Manager → "electron.exe" beenden), schließe Explorer-Fenster im Ordner ${P.root} und klicke auf "Erneut versuchen". Hilft das nicht: Windows neu starten und den Launcher als Erstes öffnen.`,
+    'Windows erlaubt dem Launcher nicht, Dateien anzulegen oder zu verschieben. Meist hält dein Virenscanner (z. B. Defender) frisch entpackte Dateien kurz fest, oder ein Explorer-Fenster ist im Ordner offen. (Alte Versionen werden nicht mehr gelöscht – daran liegt es nicht.)',
+    `Schließe Explorer-Fenster im Ordner ${P.root}, nimm den Ordner in Windows-Sicherheit → Virenschutz → Ausschlüsse auf und klicke auf "Erneut versuchen". Hilft das nicht: Windows neu starten und den Launcher als Erstes öffnen.`,
     { details: `${code}: ${e.message}` });
   if (code === 'ENOSPC') return new LauncherError('Speicherplatz voll',
     'Auf der Festplatte ist nicht genug Platz für die Installation (Jarvis braucht etwa 600 MB).',
@@ -182,15 +185,56 @@ function findDir(root, name, maxDepth = 4) {
 }
 const rmrf = (p) => fs.rmSync(p, { recursive: true, force: true, maxRetries: 6, retryDelay: 500 });
 const electronExe = (desktopDir) => path.join(desktopDir, 'node_modules', 'electron', 'dist', 'electron.exe');
-const desktopDirOf = () => (fs.existsSync(P.app) ? findDir(P.app, 'jarvis-desktop') : null);
+function desktopDirOf() {
+  const st = readJson(P.state) || {};
+  if (st.dir && fs.existsSync(st.dir)) { const d = findDir(st.dir, 'jarvis-desktop'); if (d) return d; }
+  return fs.existsSync(P.app) ? findDir(P.app, 'jarvis-desktop') : null; // Installation aus Version 1.0
+}
 
 function ps(command) {
   return new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command],
     { windowsHide: true, timeout: 30000 }, (err, out) => resolve((out || '').trim())));
 }
-const procFilter = () => `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '${P.app.replace(/'/g, "''")}\\*' }`;
+const psq = (p) => p.replace(/'/g, "''");
+// Jarvis-Prozesse = alles, was aus apps\ oder dem alten app\ gestartet wurde (Programmpfad ODER Befehlszeile)
+const procFilter = () => 'Get-CimInstance Win32_Process | Where-Object { $e = $_.ExecutablePath; $c = $_.CommandLine; ' +
+  [P.apps, P.app].map((d) => `($e -like '${psq(d)}\\*') -or ($c -like '*${psq(d)}\\*')`).join(' -or ') + ' }';
 async function jarvisRunning() { return Number(await ps(`(${procFilter()} | Measure-Object).Count`)) > 0; }
-async function stopJarvis() { await ps(`${procFilter()} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`); await sleep(1200); }
+async function stopJarvis() {
+  await ps(`${procFilter()} | ForEach-Object { & taskkill.exe /F /T /PID $_.ProcessId 2>$null | Out-Null }`);
+  await sleep(1200);
+}
+
+// Ordner verschieben; blockiert ein Virenscanner das Umbenennen, wird stattdessen kopiert.
+function moveDir(src, dst) {
+  try { fs.renameSync(src, dst); }
+  catch (e) {
+    if (['EPERM', 'EBUSY', 'EXDEV', 'EACCES'].includes(e.code)) { log(`Verschieben nicht möglich (${e.code}) – kopiere stattdessen …`); fs.cpSync(src, dst, { recursive: true }); try { rmrf(src); } catch { /* egal */ } }
+    else throw e;
+  }
+}
+
+// Oberster Versionsordner (apps\<version>) zu einem Pfad darin
+function topOf(dir) {
+  let d = path.resolve(dir);
+  while (path.dirname(d) !== P.apps && path.dirname(d) !== d) d = path.dirname(d);
+  return d;
+}
+
+// Alte Versionen im Hintergrund löschen (eigener Prozess, läuft nach dem Beenden des Launchers weiter).
+// Scheitert das (Windows hält Dateien fest), bleibt der Ordner liegen und wird beim nächsten Start erneut versucht.
+function cleanupOld(keepDir) {
+  const keep = keepDir ? topOf(keepDir) : null;
+  const targets = [];
+  if (fs.existsSync(P.app)) targets.push(P.app);
+  if (fs.existsSync(P.apps)) for (const n of fs.readdirSync(P.apps)) { const p = path.join(P.apps, n); if (p !== keep) targets.push(p); }
+  if (fs.existsSync(P.tmp)) targets.push(P.tmp);
+  if (!targets.length) return;
+  log(`Räume ${targets.length} alte Version(en) im Hintergrund auf …`);
+  const cmd = targets.map((t) => `rd /s /q "\\\\?\\${t}"`).join(' & ');
+  try { spawn('cmd.exe', ['/d', '/s', '/c', `"${cmd}"`], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref(); }
+  catch (e) { log('Aufräumen nicht gestartet: ' + e.message); }
+}
 
 function extractZip(buf, dest) {
   try { new AdmZip(buf).extractAllTo(dest, true); }
@@ -329,20 +373,21 @@ async function run({ force = false } = {}) {
       // 4) Node
       await ensureNode();
 
-      // 5) Alte Version komplett entfernen, neue einsetzen, installieren
-      step('install', 'run', 'Alte Version wird entfernt …');
-      writeJson(P.state, {});
+      // 5) Neue Version in einen NEUEN Ordner stellen – die alte Version wird nicht angefasst (kein "Ordner gesperrt" mehr)
+      step('install', 'run', 'Jarvis wird beendet …');
       await stopJarvis();
-      rmrf(P.app);
-      fs.renameSync(top, P.app);
+      fs.mkdirSync(P.apps, { recursive: true });
+      const newTop = path.join(P.apps, `${(remoteSha || 'local').slice(0, 7)}-${Date.now().toString(36)}`);
+      step('install', 'run', 'Neue Version wird eingerichtet …');
+      moveDir(top, newTop);
       rmrf(P.tmp);
-      desktopDir = findDir(P.app, 'jarvis-desktop');
+      desktopDir = findDir(newTop, 'jarvis-desktop');
       step('install', 'run', 'Electron & Pakete werden installiert (kann 2–5 Minuten dauern) …');
       await runNpm(desktopDir, ['install', '--omit=dev', '--no-audit', '--no-fund']);
       if (!fs.existsSync(electronExe(desktopDir))) throw new LauncherError('Electron fehlt nach der Installation',
         'npm lief durch, aber die Datei electron.exe wurde nicht angelegt (meist hat der Virenscanner sie sofort entfernt).', `Ordner ${P.root} im Virenschutz ausnehmen und "Neu installieren" klicken.`);
       writeDesktopConfig(desktopDir);
-      writeJson(P.state, { sha: remoteSha, installedAt: new Date().toISOString() });
+      writeJson(P.state, { sha: remoteSha, dir: newTop, installedAt: new Date().toISOString() }); // erst jetzt zeigt der Launcher auf die neue Version
       step('install', 'ok', 'Installation abgeschlossen');
     } else {
       step('node', 'skip', 'Nicht nötig'); step('install', 'skip', 'Nicht nötig');
@@ -362,6 +407,7 @@ async function run({ force = false } = {}) {
     }
     send('progress', 1);
     send('done', needUpdate ? 'Fertig – Jarvis ist auf dem neuesten Stand und läuft.' : 'Jarvis läuft.');
+    try { cleanupOld(desktopDir); } catch (e) { log('Aufräumen übersprungen: ' + e.message); }
     await sleep(2500);
     app.quit();
   } catch (e) {

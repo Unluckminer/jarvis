@@ -28,3 +28,16 @@ Komplett neu: Code, node_modules, Electron. Bleibt: Einstellungen (`%LOCALAPPDAT
 Laptop-Log: `%LOCALAPPDATA%\JarvisHUD\logs\launcher.log` · Pi: `~/jarvis/logs/updater.log`, `journalctl -u jarvis -f`
 Pi sofort updaten: `sudo ~/jarvis/jarvis-updater.sh` · komplett neu: `sudo FORCE=1 ~/jarvis/jarvis-updater.sh`
 Laptop komplett neu: im Fehlerfenster "Neu installieren".
+
+---
+
+## Neu in dieser Version
+
+- **Updater**: Neue Versionen landen in einem eigenen Ordner (`apps/<version>`). Der laufende Ordner wird nie gelöscht, "Ordner gesperrt" tritt nicht mehr auf. Alte Versionen werden im Hintergrund aufgeräumt.
+  Wichtig: Diese Änderung steckt im **Launcher** – einmal die neue `Jarvis-Setup.exe` aus dem GitHub-Workflow installieren, danach läuft alles wieder automatisch.
+- **Pi**: Nach dem Update auf dem Pi läuft `pip install -r requirements.txt` automatisch (neue Pakete für Kalender). Optional in der `.env`: `TAVILY_API_KEY` (zuverlässigere Recherche).
+- **Netz → Du → PC scannen**: liest nur Datei-/Ordnernamen (nie Inhalte, `.env`/Schlüssel/Passwörter werden übersprungen) und baut daraus dein Wissens-Netz.
+- **Mikrofon** neben dem Eingabefeld (nutzt deinen GROQ_API_KEY, Whisper).
+- **+** im Chat: Dateien, Ordner, Zwischenablage, Bildschirm, Kalender (ICS-Link), Wetter, GitHub, Notizen, To-dos, Discord, Musik-Tasten u. v. m.
+- **Settings**-Tab: Sicherheit (u. a. "Shell ohne Bestätigung"), Fenster, Effekte, KI, Sprache, PC-Scan, Verknüpfungen, Tastenkürzel.
+- **Modelle**: neue Zeile "Cursor-Blick (Vision)" mit ★-Empfehlungen für Groq und NVIDIA.

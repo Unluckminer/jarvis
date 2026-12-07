@@ -1,5 +1,5 @@
 # Jarvis – Anleitung
-ENTWEDER DAS SETUP NUTZEN ODER:
+
 Zwei Teile: `jarvis-pi/` (Server, läuft auf dem Raspberry Pi) und `jarvis-desktop/` (HUD, läuft auf dem Windows-Laptop). Verbunden über Tailscale.
 
 ## 1. Tailscale (einmalig, beide Geräte, gleicher Account)

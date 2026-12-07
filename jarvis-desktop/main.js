@@ -1,10 +1,11 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, screen, desktopCapturer, clipboard, shell } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, desktopCapturer, clipboard, shell, dialog, nativeImage, Notification, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { exec, execFile } = require('child_process');
 const WebSocket = require('ws');
-const { SCAN_PS } = require('./scan-script');
+const { SCAN_PS, APPS_PS } = require('./scan-script');
+const { deepScan } = require('./scan-fs');
 
 // ---------- Maus/Tastatur (optional, native) ----------
 let nut = null;
@@ -35,21 +36,56 @@ const SCREEN_HINT = /(\bhier\b|\bdort\b|\bda (drauf|rauf|unten|oben)\b|\bdas da\
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-// ---------- Rechte (Tab "Tools"), bleiben zwischen Starts erhalten ----------
-const perms = { cursor: true, files: true, shell: true };
+// ---------- Rechte (Tab "Tools") + Einstellungen (Tab "Settings"), bleiben zwischen Starts erhalten ----------
+const perms = { cursor: true, files: true, shell: true, screen: true, clipboard: true, mic: true, media: true };
+
+// [Typ, Standard, min/max oder erlaubte Werte]
+const PREF_SPEC = {
+  skipShellConfirm: ['b', cfg.confirmShell === false], skipFileConfirm: ['b', false], blockDangerous: ['b', true], confirmTimeout: ['n', 60, 15, 300],
+  alwaysOnTop: ['b', true], showInTaskbar: ['b', false], opacity: ['n', 100, 40, 100], startHidden: ['b', false], escHides: ['b', true],
+  fx: ['e', 'full', ['off', 'subtle', 'full']], scanlines: ['b', false], reduceMotion: ['b', false], sounds: ['b', false],
+  accent: ['e', 'cyan', ['cyan', 'blue', 'green', 'magenta', 'orange']],
+  autoLook: ['b', cfg.autoScreenDetect !== false], voiceAutoSend: ['b', false],
+  scanDepth: ['e', 'normal', ['flach', 'normal', 'tief']], scanDrives: ['e', 'all', ['all', 'c']], scanExclude: ['s', ''],
+  maxParallel: ['n', 6, 1, 10], extraLooks: ['n', 2, 0, 5], maxSteps: ['n', 15, 5, 30], facets: ['n', 3, 1, 4],
+  replyLength: ['e', 'normal', ['kurz', 'normal', 'ausfuehrlich']], team: ['b', true], useProfile: ['b', true], profileAI: ['b', true],
+  autoConnectors: ['b', true], whisperLang: ['e', 'de', ['de', 'en', 'auto']],
+};
+const PI_KEYS = { maxParallel: 'max_parallel', extraLooks: 'extra_looks', maxSteps: 'max_steps', facets: 'facets', replyLength: 'reply_length', team: 'team',
+  useProfile: 'use_profile', profileAI: 'profile_ai', autoConnectors: 'auto_connectors', whisperLang: 'whisper_lang' };
+const prefs = {}; const hotkeys = { toggle: cfg.hotkey, look: cfg.lookHotkey, stop: cfg.stopHotkey }; const hotkeyErrors = {};
+const prefDefaults = () => Object.fromEntries(Object.entries(PREF_SPEC).map(([k, v]) => [k, v[1]]));
+function coercePref(key, val) {
+  const sp = PREF_SPEC[key];
+  if (!sp) return undefined;
+  if (sp[0] === 'b') return !!val;
+  if (sp[0] === 'n') { const n = Math.round(Number(val)); return Number.isFinite(n) ? clamp(n, sp[2], sp[3]) : sp[1]; }
+  if (sp[0] === 'e') return sp[2].includes(val) ? val : sp[1];
+  return String(val ?? '').slice(0, 200);
+}
+Object.assign(prefs, prefDefaults());
+
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function loadSettings() {
   try {
-    const saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')).perms || {};
-    for (const k of Object.keys(perms)) if (typeof saved[k] === 'boolean') perms[k] = saved[k];
+    const raw = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+    for (const k of Object.keys(perms)) if (typeof (raw.perms || {})[k] === 'boolean') perms[k] = raw.perms[k];
+    for (const k of Object.keys(PREF_SPEC)) if (k in (raw.prefs || {})) prefs[k] = coercePref(k, raw.prefs[k]);
+    for (const k of Object.keys(hotkeys)) if (typeof (raw.hotkeys || {})[k] === 'string' && raw.hotkeys[k]) hotkeys[k] = raw.hotkeys[k];
   } catch { /* erster Start */ }
 }
 function saveSettings() {
-  try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify({ perms })); }
+  try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify({ perms, prefs, hotkeys })); }
   catch (e) { console.warn('Einstellungen nicht gespeichert:', e.message); }
 }
-const permsPayload = () => ({ ...perms, confirmShell: cfg.confirmShell !== false });
-const DENIED = (what) => ({ ok: false, output: `${what} ist in Jarvis ausgeschaltet (Tab Tools).` });
+const permsPayload = () => ({ ...perms, confirmShell: !prefs.skipShellConfirm });
+const prefsPayload = () => ({ prefs: { ...prefs }, hotkeys: { ...hotkeys }, hotkeyErrors: { ...hotkeyErrors } });
+const DENIED = (what) => ({ ok: false, output: `${what} ist in Jarvis ausgeschaltet (Tab Tools). Schalte es dort ein, wenn Jarvis das tun darf.` });
+
+// Befehle/Pfade, bei denen IMMER bestätigt wird – auch wenn "ohne Bestätigung" an ist (solange "Gefährliches immer bestätigen" an ist)
+const DANGEROUS_CMD = /(\bformat(-volume)?\b|\bdiskpart\b|\bcipher\s+\/w|\bbcdedit\b|\bvssadmin\b|\breg(\.exe)?\s+delete\b|\bStop-Computer\b|\bRestart-Computer\b|\bshutdown\b|\bSet-ExecutionPolicy\b|-EncodedCommand|\b(iex|Invoke-Expression)\b|\b(rm|rd|rmdir|del|erase|Remove-Item)\b[^\n]*(\s[a-z]:\\?(\s|$|\*)|\\windows\b|\\system32\b|\\users\\?(\s|$)|\\program files|-recurse[^\n]*\s\*|\s\/s\b)|\b(curl|wget|iwr|Invoke-WebRequest)\b[^\n]*\|\s*(iex|sh|bash|powershell))/i;
+const DANGEROUS_PATH = /(\\windows\\|\\system32\\|\\program files|\\programdata\\|\\startup\\|\\\.ssh\\|\\appdata\\roaming\\microsoft\\windows\\start menu|\.(exe|dll|bat|cmd|ps1|vbs|sys|reg|lnk)$)/i;
+const SECRET_FILE = /(^\.env|\.(pem|key|pfx|p12|kdbx|ppk|jks|keystore|gpg|asc)$|^id_(rsa|ed25519|dsa|ecdsa)|secret|credential|passw|token)/i;
 
 // ---------- Fenster-Zustand ----------
 const WIN_W = 440, WIN_H = 660, MARGIN = 16;
@@ -72,21 +108,36 @@ function createWindow() {
   const x = cfg.corner.includes('right') ? wa.x + wa.width - WIN_W - MARGIN : wa.x + MARGIN;
   const y = cfg.corner.includes('bottom') ? wa.y + wa.height - WIN_H - MARGIN : wa.y + MARGIN;
   win = new BrowserWindow({
-    width: WIN_W, height: WIN_H, x, y, frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true,
+    width: WIN_W, height: WIN_H, x, y, frame: false, transparent: true, alwaysOnTop: prefs.alwaysOnTop, skipTaskbar: !prefs.showInTaskbar,
     resizable: false, hasShadow: false, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true },
   });
-  win.setAlwaysOnTop(true, 'screen-saver');
+  applyWinPrefs();
   win.setMenuBarVisibility(false);
   win.loadFile('index.html');
-  win.once('ready-to-show', () => win.show());
-  win.webContents.on('did-finish-load', () => { ui('conn', { ok: wsReady }); ui('perms', permsPayload()); pushState(); });
-  win.on('restore', () => { win.setSkipTaskbar(true); pushState(); }); // Taskbar-Button nur solange minimiert
+  win.once('ready-to-show', () => { if (!prefs.startHidden) win.show(); });
+  win.webContents.on('did-finish-load', () => { ui('conn', { ok: wsReady }); ui('perms', permsPayload()); ui('prefs', prefsPayload()); pushState(); });
+  win.on('restore', () => { win.setSkipTaskbar(!prefs.showInTaskbar); pushState(); }); // Taskbar-Button sonst nur solange minimiert
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+}
+
+function applyWinPrefs() {
+  if (!win || win.isDestroyed()) return;
+  win.setAlwaysOnTop(!!prefs.alwaysOnTop, 'screen-saver');
+  if (!win.isMinimized()) win.setSkipTaskbar(!prefs.showInTaskbar);
+  win.setOpacity(prefs.opacity / 100);
+}
+function resetPosition() {
+  if (!win) return;
+  if (maximized) setMax(false);
+  const wa = screen.getPrimaryDisplay().workArea;
+  const x = cfg.corner.includes('right') ? wa.x + wa.width - size.w - MARGIN : wa.x + MARGIN;
+  const y = cfg.corner.includes('bottom') ? wa.y + wa.height - size.h - MARGIN : wa.y + MARGIN;
+  win.setBounds({ x, y, width: size.w, height: size.h }); pushState();
 }
 
 // ---------- Magnetisches Einrasten, Maximieren, Dock-Zustand ----------
@@ -104,6 +155,9 @@ function hasNeighbor(d, side) {
   neighborCache.set(key, res);
   return res;
 }
+screen.on('display-added', () => neighborCache.clear());
+screen.on('display-removed', () => neighborCache.clear());
+screen.on('display-metrics-changed', () => neighborCache.clear());
 
 // Rastet an Außenkanten des Arbeitsbereichs ein (Kanten zu Nachbar-Monitoren bleiben frei).
 function magnet(x, y, d) {
@@ -201,34 +255,54 @@ function startCursorTracking() {
   }, 200);
 }
 
-async function captureAroundCursor(pt) {
+// JPEG möglichst klein halten (manche NVIDIA-Vision-Modelle erlauben nur ~180 KB pro Bild)
+function jpegUnder(img, maxBytes = 170000) {
+  let cur = img;
+  for (let q = 72, i = 0; i < 6; i++, q = Math.max(35, q - 12)) {
+    const buf = cur.toJPEG(q);
+    if (buf.length <= maxBytes) return buf.toString('base64');
+    if (i >= 2) { const sz = cur.getSize(); cur = cur.resize({ width: Math.round(sz.width * 0.8) }); }
+  }
+  return cur.toJPEG(35).toString('base64');
+}
+async function grabDisplay(pt) {
+  const disp = screen.getDisplayNearestPoint(pt);
+  const sf = disp.scaleFactor;
+  const full = { width: Math.round(disp.size.width * sf), height: Math.round(disp.size.height * sf) };
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: full });
+  const src = sources.find((s) => String(s.display_id) === String(disp.id)) || sources[0];
+  return { img: src.thumbnail, disp, sf };
+}
+async function withHudHidden(fn) {
   const wasVisible = win && win.isVisible();
   if (wasVisible) { win.setOpacity(0); await sleep(130); } // HUD kurz ausblenden
-  try {
-    const disp = screen.getDisplayNearestPoint(pt);
-    const sf = disp.scaleFactor;
-    const full = { width: Math.round(disp.size.width * sf), height: Math.round(disp.size.height * sf) };
-    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: full });
-    const src = sources.find((s) => String(s.display_id) === String(disp.id)) || sources[0];
-    const img = src.thumbnail;
+  try { return await fn(); } finally { if (wasVisible) win.setOpacity(prefs.opacity / 100); }
+}
+async function captureAroundCursor(pt) {
+  return withHudHidden(async () => {
+    const { img, disp, sf } = await grabDisplay(pt);
     const { width: iw, height: ih } = img.getSize();
     const cx = Math.round((pt.x - disp.bounds.x) * sf);
     const cy = Math.round((pt.y - disp.bounds.y) * sf);
     const cw = Math.min(800, iw), ch = Math.min(500, ih);
     const x = Math.max(0, Math.min(iw - cw, Math.round(cx - cw / 2)));
     const y = Math.max(0, Math.min(ih - ch, Math.round(cy - ch / 2)));
-    const crop = img.crop({ x, y, width: cw, height: ch });
-    return { image: crop.toJPEG(70).toString('base64'), cursor: { x: pt.x, y: pt.y } };
-  } finally {
-    if (wasVisible) win.setOpacity(1);
-  }
+    return { image: jpegUnder(img.crop({ x, y, width: cw, height: ch })), cursor: { x: pt.x, y: pt.y } };
+  });
+}
+async function captureScreen() { // ganzer Bildschirm (verkleinert) für "+ → Bildschirm"
+  return withHudHidden(async () => {
+    const { img } = await grabDisplay(screen.getCursorScreenPoint());
+    const sz = img.getSize();
+    return jpegUnder(sz.width > 1400 ? img.resize({ width: 1400 }) : img);
+  });
 }
 
 // ---------- Verbindung zum Pi ----------
 function connect() {
   const url = `${cfg.server}?token=${encodeURIComponent(cfg.token)}`;
   ws = new WebSocket(url, { maxPayload: 32 * 1024 * 1024 });
-  ws.on('open', () => { wsReady = true; ui('conn', { ok: true }); });
+  ws.on('open', () => { wsReady = true; ui('conn', { ok: true }); pushPiSettings(); piSend({ type: 'settings_get' }); });
   ws.on('message', (raw) => {
     let msg; try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg.type === 'action') {
@@ -242,17 +316,23 @@ function connect() {
   ws.on('error', () => { /* close folgt */ });
 }
 setInterval(() => { if (wsReady) ws.ping(); }, 20000);
+const piSend = (obj) => { if (wsReady) { try { ws.send(JSON.stringify(obj)); return true; } catch { /* Verbindung weg */ } } return false; };
+function pushPiSettings() {
+  const patch = {};
+  for (const [k, piKey] of Object.entries(PI_KEYS)) patch[piKey] = prefs[k];
+  piSend({ type: 'settings_set', patch });
+}
 
 // ---------- Aktionen auf dem Laptop ----------
 const confirms = new Map();
-function askConfirm(command, kind = 'shell') {
+function askConfirm(command, kind = 'shell', danger = false) {
   return new Promise((resolve) => {
     const id = Math.random().toString(36).slice(2);
     confirms.set(id, resolve);
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
-    ui('confirm', { id, command, kind });
-    setTimeout(() => { if (confirms.has(id)) { confirms.delete(id); resolve(false); } }, 60000);
+    ui('confirm', { id, command, kind, danger, seconds: prefs.confirmTimeout });
+    setTimeout(() => { if (confirms.has(id)) { confirms.delete(id); resolve(false); ui('confirm-expired', { id }); } }, prefs.confirmTimeout * 1000);
   });
 }
 ipcMain.on('confirm-response', (_e, { id, ok }) => {
@@ -303,21 +383,25 @@ async function execAction(a) {
       }
       case 'run_command': {
         if (!perms.shell) return DENIED('Shell-Zugriff');
-        if (cfg.confirmShell && !(await askConfirm(String(a.command)))) return { ok: false, output: 'Vom Nutzer abgelehnt' };
-        return await runShell(String(a.command), 'powershell.exe');
+        const cmd = String(a.command);
+        const danger = prefs.blockDangerous && DANGEROUS_CMD.test(cmd);
+        if ((!prefs.skipShellConfirm || danger) && !(await askConfirm(cmd, 'shell', danger && prefs.skipShellConfirm)))
+          return { ok: false, output: 'Vom Nutzer abgelehnt (oder Zeit für die Bestätigung abgelaufen).' };
+        return await runShell(cmd, 'powershell.exe');
       }
       case 'wait':
         await sleep(Math.min(10, Number(a.seconds) || 1) * 1000);
         return { ok: true, output: 'gewartet' };
       case 'list_dir': {
         if (!perms.files) return DENIED('Dateizugriff');
-        const items = fs.readdirSync(userPath(a.path || '~'), { withFileTypes: true }).slice(0, 60)
+        const items = fs.readdirSync(userPath(a.path || '~'), { withFileTypes: true }).filter((d) => !SECRET_FILE.test(d.name)).slice(0, 60)
           .map((d) => (d.isDirectory() ? '[D] ' : '    ') + d.name);
         return { ok: true, output: items.join('\n') || '(leer)' };
       }
       case 'read_file': {
         if (!perms.files) return DENIED('Dateizugriff');
         const p = userPath(a.path);
+        if (SECRET_FILE.test(path.basename(p))) return { ok: false, output: 'Aus Sicherheitsgründen liest Jarvis keine .env-, Schlüssel- oder Passwort-Dateien.' };
         const st = fs.statSync(p);
         if (!st.isFile() || st.size > 2 * 1024 * 1024) return { ok: false, output: 'Keine Datei oder größer als 2 MB' };
         return { ok: true, output: fs.readFileSync(p, 'utf8').slice(0, 1200) };
@@ -325,10 +409,40 @@ async function execAction(a) {
       case 'write_file': {
         if (!perms.files) return DENIED('Dateizugriff');
         const p = userPath(a.path), text = String(a.text ?? '');
-        if (!(await askConfirm(`${p}\n\n${text.slice(0, 400)}${text.length > 400 ? ' …' : ''}`, 'file'))) return { ok: false, output: 'Vom Nutzer abgelehnt' };
+        const risky = prefs.blockDangerous && DANGEROUS_PATH.test(p);
+        if ((!prefs.skipFileConfirm || risky) && !(await askConfirm(`${p}\n\n${text.slice(0, 400)}${text.length > 400 ? ' …' : ''}`, 'file', risky && prefs.skipFileConfirm)))
+          return { ok: false, output: 'Vom Nutzer abgelehnt (oder Zeit für die Bestätigung abgelaufen).' };
         fs.mkdirSync(path.dirname(p), { recursive: true });
         fs.writeFileSync(p, text, 'utf8');
         return { ok: true, output: 'geschrieben' };
+      }
+      case 'media': {
+        if (!perms.media) return DENIED('Medien-Steuerung');
+        const code = { playpause: 179, next: 176, prev: 177, mute: 173, voldown: 174, volup: 175 }[String(a.key)];
+        if (!code) return { ok: false, output: 'Unbekannte Medientaste (playpause, next, prev, mute, volup, voldown)' };
+        const times = clamp(Number(a.times) || (/vol/.test(a.key) ? 5 : 1), 1, 25);
+        return await runShell(`$w = New-Object -ComObject WScript.Shell; 1..${times} | ForEach-Object { $w.SendKeys([char]${code}) }`, 'powershell.exe');
+      }
+      case 'notify': {
+        new Notification({ title: String(a.title || 'Jarvis').slice(0, 80), body: String(a.text || '').slice(0, 300) }).show();
+        return { ok: true, output: 'angezeigt' };
+      }
+      case 'timer': {
+        const sec = clamp(Number(a.seconds) || 60, 1, 86400), text = String(a.text || 'Zeit ist um').slice(0, 200);
+        setTimeout(() => { new Notification({ title: 'Jarvis – Erinnerung', body: text }).show(); ui('server', { type: 'status', text: `⏰ ${text}` }); }, sec * 1000);
+        return { ok: true, output: `Erinnerung in ${sec} s gesetzt (gilt nur, solange Jarvis läuft).` };
+      }
+      case 'clipboard_read': {
+        if (!perms.clipboard) return DENIED('Zwischenablage');
+        return { ok: true, output: clipboard.readText().slice(0, 1200) || '(leer)' };
+      }
+      case 'clipboard_write': {
+        if (!perms.clipboard) return DENIED('Zwischenablage');
+        clipboard.writeText(String(a.text ?? '')); return { ok: true, output: 'kopiert' };
+      }
+      case 'active_window': {
+        const ps = await psScan();
+        return ps.win ? { ok: true, output: `${ps.win.app}: ${ps.win.title}` } : { ok: false, output: 'Kein Fenster erkannt' };
       }
       case 'look': {
         if (!perms.cursor) return DENIED('Cursor-Tracking');
@@ -393,6 +507,16 @@ function psScan() {
       });
   });
 }
+function psJson(script, timeout = 25000) {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') return resolve(null);
+    const enc = Buffer.from(script, 'utf16le').toString('base64');
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
+      { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_err, stdout) => {
+        try { resolve(JSON.parse(String(stdout).trim().split(/\r?\n/).pop())); } catch { resolve(null); }
+      });
+  });
+}
 ipcMain.handle('scan', async () => {
   const [cpu, ps] = await Promise.all([cpuUsage(), psScan()]);
   const cpus = os.cpus();
@@ -405,25 +529,30 @@ ipcMain.handle('scan', async () => {
 });
 
 // ---------- IPC vom HUD ----------
-ipcMain.handle('command', async (_e, text) => {
-  if (!wsReady) return { ok: false, error: 'Nicht mit dem Pi verbunden.' };
+const cleanAtt = (list) => (Array.isArray(list) ? list : []).slice(0, 6).map((a) => ({
+  kind: ['text', 'image', 'file', 'data'].includes(a && a.kind) ? a.kind : 'file', name: String((a && a.name) || 'Anhang').slice(0, 80),
+  text: a && a.text ? String(a.text).slice(0, 14000) : undefined, image: a && a.kind === 'image' && typeof a.image === 'string' && a.image.length < 900000 ? a.image : undefined,
+  size: Number(a && a.size) || undefined,
+}));
+ipcMain.handle('command', async (_e, text, attachments) => {
+  if (!wsReady) return { ok: false, error: 'Nicht mit dem Pi verbunden. Prüfe, ob der Pi läuft (Tailscale an?) – Jarvis verbindet sich automatisch neu.' };
   let screenshot = null;
-  const want = perms.cursor && (lookArmed || (cfg.autoScreenDetect !== false && SCREEN_HINT.test(text)));
+  const want = perms.cursor && (lookArmed || (prefs.autoLook && SCREEN_HINT.test(text)));
   if (want) {
     try { screenshot = await captureAroundCursor(lastCursor); } catch (e) { console.warn('Screenshot fehlgeschlagen', e.message); }
   }
   lookArmed = false; ui('look', { armed: false });
-  ws.send(JSON.stringify({ type: 'command', text, screen: screenshot }));
+  piSend({ type: 'command', text, screen: screenshot, attachments: cleanAtt(attachments) });
   return { ok: true, usedScreen: !!screenshot };
 });
 ipcMain.handle('toggle-look', () => {
   if (!perms.cursor) { lookArmed = false; ui('look', { armed: false }); return false; }
   lookArmed = !lookArmed; ui('look', { armed: lookArmed }); return lookArmed;
 });
-ipcMain.handle('stop', () => { if (wsReady) ws.send(JSON.stringify({ type: 'stop' })); });
-ipcMain.on('hide', () => win.hide());
+ipcMain.handle('stop', () => { piSend({ type: 'stop' }); });
+ipcMain.on('hide', () => { if (prefs.escHides) win.hide(); });
 
-// Rechte (Tools-Tab)
+// Rechte + Einstellungen
 ipcMain.handle('perms-get', () => permsPayload());
 ipcMain.handle('perm-set', (_e, { key, value }) => {
   if (!(key in perms)) return permsPayload();
@@ -433,36 +562,158 @@ ipcMain.handle('perm-set', (_e, { key, value }) => {
   ui('perms', permsPayload());
   return permsPayload();
 });
-
-// Nur diese Nachrichten dürfen vom HUD an den Pi (Scan + Modellwahl)
-ipcMain.handle('pi', (_e, msg) => {
-  if (!wsReady || !msg) return { ok: false };
-  if (msg.type === 'sysinfo' || msg.type === 'models_get') ws.send(JSON.stringify({ type: msg.type }));
-  else if (msg.type === 'models_set') {
-    ws.send(JSON.stringify({ type: 'models_set', role: String(msg.role), provider: String(msg.provider), model: String(msg.model || '') }));
-  } else return { ok: false };
+ipcMain.handle('prefs-get', () => prefsPayload());
+ipcMain.handle('pref-set', (_e, { key, value }) => {
+  if (!(key in PREF_SPEC)) return prefsPayload();
+  prefs[key] = coercePref(key, value);
+  if (['alwaysOnTop', 'showInTaskbar', 'opacity'].includes(key)) applyWinPrefs();
+  if (key in PI_KEYS) pushPiSettings();
+  saveSettings();
+  ui('perms', permsPayload()); ui('prefs', prefsPayload());
+  return prefsPayload();
+});
+ipcMain.handle('prefs-reset', () => {
+  Object.assign(prefs, prefDefaults());
+  for (const k of Object.keys(perms)) perms[k] = true;
+  hotkeys.toggle = cfg.hotkey; hotkeys.look = cfg.lookHotkey; hotkeys.stop = cfg.stopHotkey;
+  applyWinPrefs(); registerHotkeys(); pushPiSettings(); saveSettings();
+  ui('perms', permsPayload()); ui('prefs', prefsPayload());
+  return prefsPayload();
+});
+ipcMain.handle('hotkey-set', (_e, { name, accel }) => {
+  if (!(name in hotkeys)) return { ok: false, error: 'Unbekannte Tastenkombination' };
+  const a = String(accel || '').trim();
+  if (!a) return { ok: false, error: 'Leer – nutze z. B. Control+Alt+J' };
+  if (!/(Control|Ctrl|Alt|Shift|Super|Command|CommandOrControl)\+/i.test(a)) return { ok: false, error: 'Mindestens eine Zusatztaste nötig (Control, Alt oder Shift), z. B. Control+Alt+J' };
+  const old = hotkeys[name]; hotkeys[name] = a;
+  registerHotkeys();
+  if (hotkeyErrors[name]) { hotkeys[name] = old; registerHotkeys(); return { ok: false, error: 'Diese Kombination ist ungültig oder von einem anderen Programm belegt.' }; }
+  saveSettings(); ui('prefs', prefsPayload());
   return { ok: true };
 });
+ipcMain.handle('reset-position', () => { resetPosition(); });
+ipcMain.handle('reconnect', () => { try { if (ws) ws.terminate(); } catch { /* egal */ } });
+ipcMain.handle('open-data', () => shell.openPath(app.getPath('userData')));
 
-// ---------- Start ----------
+// Anhänge für das "+"
+const TEXT_EXT = new Set(['.txt', '.md', '.json', '.js', '.ts', '.jsx', '.tsx', '.py', '.html', '.css', '.csv', '.log', '.yml', '.yaml', '.toml', '.ini', '.xml', '.java', '.c', '.cpp', '.cs', '.go', '.rs', '.sh', '.bat', '.ps1', '.sql', '.lua', '.php', '.rb', '.kt', '.swift', '.gd', '.cfg', '.conf', '.tsv', '.srt', '.vtt']);
+const IMG_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
+function readAttachment(p) {
+  const name = path.basename(p), ext = path.extname(p).toLowerCase();
+  if (SECRET_FILE.test(name)) return { kind: 'file', name, error: 'Übersprungen: .env-, Schlüssel- und Passwort-Dateien liest Jarvis nie.' };
+  const st = fs.statSync(p);
+  if (!st.isFile()) return { kind: 'file', name, error: 'Das ist keine Datei.' };
+  if (IMG_EXT.has(ext)) {
+    if (st.size > 15 * 1024 * 1024) return { kind: 'file', name, size: st.size, error: 'Bild ist größer als 15 MB.' };
+    const img = nativeImage.createFromPath(p);
+    if (img.isEmpty()) return { kind: 'file', name, size: st.size, error: 'Bild konnte nicht gelesen werden (Format nicht unterstützt).' };
+    const sz = img.getSize();
+    return { kind: 'image', name, size: st.size, image: jpegUnder(sz.width > 1280 ? img.resize({ width: 1280 }) : img) };
+  }
+  if (st.size <= 400 * 1024 || TEXT_EXT.has(ext)) {
+    const fd = fs.openSync(p, 'r'); const buf = Buffer.alloc(Math.min(st.size, 200 * 1024));
+    try { fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
+    if (!buf.includes(0)) return { kind: 'text', name, size: st.size, text: buf.toString('utf8').slice(0, 12000) + (st.size > 12000 ? '\n… (gekürzt)' : '') };
+  }
+  return { kind: 'file', name, size: st.size };
+}
+ipcMain.handle('attach-files', async () => {
+  if (!perms.files) return { ok: false, error: DENIED('Dateizugriff').output };
+  const r = await dialog.showOpenDialog(win, { title: 'Datei(en) für Jarvis auswählen', properties: ['openFile', 'multiSelections'] });
+  if (r.canceled) return { ok: true, items: [] };
+  const items = []; const notes = [];
+  for (const p of r.filePaths.slice(0, 6)) {
+    try { const a = readAttachment(p); if (a.error) notes.push(`${a.name}: ${a.error}`); if (!a.error || a.kind === 'file') items.push(a); } catch (e) { notes.push(`${path.basename(p)}: ${e.code === 'EBUSY' || e.code === 'EPERM' ? 'Datei ist gesperrt/in Benutzung' : e.message}`); }
+  }
+  return { ok: true, items: items.filter((a) => !a.error), notes };
+});
+ipcMain.handle('attach-folder', async () => {
+  if (!perms.files) return { ok: false, error: DENIED('Dateizugriff').output };
+  const r = await dialog.showOpenDialog(win, { title: 'Ordner für Jarvis auswählen', properties: ['openDirectory'] });
+  if (r.canceled) return { ok: true, items: [] };
+  const ents = fs.readdirSync(r.filePaths[0], { withFileTypes: true }).filter((d) => !SECRET_FILE.test(d.name));
+  const lines = ents.slice(0, 120).map((d) => (d.isDirectory() ? '[Ordner] ' : '') + d.name);
+  return { ok: true, items: [{ kind: 'data', name: path.basename(r.filePaths[0]) + '/', text: `Inhalt von ${r.filePaths[0]} (${ents.length} Einträge, nur Namen):\n${lines.join('\n')}` }] };
+});
+ipcMain.handle('attach-clipboard', () => {
+  if (!perms.clipboard) return { ok: false, error: DENIED('Zwischenablage').output };
+  const img = clipboard.readImage();
+  if (!img.isEmpty()) { const sz = img.getSize(); return { ok: true, items: [{ kind: 'image', name: 'Zwischenablage-Bild', image: jpegUnder(sz.width > 1280 ? img.resize({ width: 1280 }) : img) }] }; }
+  const t = clipboard.readText();
+  return t.trim() ? { ok: true, items: [{ kind: 'text', name: 'Zwischenablage', text: t.slice(0, 12000) }] } : { ok: false, error: 'Die Zwischenablage ist leer.' };
+});
+ipcMain.handle('attach-screen', async () => {
+  if (!perms.screen) return { ok: false, error: DENIED('Bildschirm-Screenshot').output };
+  try { return { ok: true, items: [{ kind: 'image', name: 'Bildschirm', image: await captureScreen() }] }; }
+  catch (e) { return { ok: false, error: 'Screenshot fehlgeschlagen: ' + e.message }; }
+});
+ipcMain.handle('attach-window', async () => {
+  const w = (await psScan()).win;
+  return w ? { ok: true, items: [{ kind: 'data', name: 'Aktives Fenster', text: `Vorderstes Fenster: Programm "${w.app}", Titel "${w.title}"` }] } : { ok: false, error: 'Kein Fenster erkannt.' };
+});
+ipcMain.handle('local-action', async (_e, a) => (a && ['media', 'notify', 'timer', 'open_url', 'open_app', 'clipboard_write'].includes(a.type) ? execAction(a) : { ok: false, output: 'Nicht erlaubt' }));
+
+// PC-Scan für das Wissens-Netz
+let scanRunning = false, scanCancel = false;
+ipcMain.handle('deep-scan', async () => {
+  if (!wsReady) return { ok: false, error: 'Nicht mit dem Pi verbunden – die Auswertung läuft dort. Prüfe Tailscale/Pi und versuche es erneut.' };
+  if (scanRunning) return { ok: false, error: 'Ein Scan läuft bereits.' };
+  scanRunning = true; scanCancel = false;
+  try {
+    ui('scanprog', { phase: 'Programme & Hardware lesen …' });
+    const extra = (await psJson(APPS_PS, 25000)) || {};
+    const raw = await deepScan({
+      depth: prefs.scanDepth, drives: prefs.scanDrives, exclude: prefs.scanExclude.split(','), extra: { apps: extra.apps || [], hw: { ...(extra.hw || {}), cpu: (os.cpus()[0] || {}).model || '', ramGB: Math.round(os.totalmem() / 1073741824) } },
+      onProgress: (p) => ui('scanprog', { phase: 'Durchsuche den PC …', ...p }), isCancelled: () => scanCancel,
+    });
+    if (scanCancel) { ui('scanprog', { done: true }); return { ok: false, error: 'Scan abgebrochen.' }; }
+    ui('scanprog', { phase: 'Sende Namen an den Pi …' });
+    const sent = piSend({ type: 'profile_scan', raw });
+    if (!sent) return { ok: false, error: 'Die Verbindung zum Pi ist während des Scans abgebrochen. Bitte erneut starten.' };
+    return { ok: true, stats: raw.stats };
+  } catch (e) {
+    return { ok: false, error: `Scan fehlgeschlagen (${e.code || e.name}): ${String(e.message).slice(0, 160)}` };
+  } finally { scanRunning = false; ui('scanprog', { done: true }); }
+});
+ipcMain.handle('scan-cancel', () => { scanCancel = true; });
+
+// Nur diese Nachrichten dürfen vom HUD an den Pi
+const REL = { sysinfo: [], models_get: [], profile_get: [], profile_clear: [], diag_search: [], settings_get: [] };
+ipcMain.handle('pi', (_e, msg) => {
+  if (!msg || typeof msg.type !== 'string') return { ok: false };
+  if (msg.type in REL) return { ok: piSend({ type: msg.type }) };
+  switch (msg.type) {
+    case 'models_set': return { ok: piSend({ type: 'models_set', role: String(msg.role), provider: String(msg.provider), model: String(msg.model || '') }) };
+    case 'connector_set': return { ok: piSend({ type: 'connector_set', key: String(msg.key), value: String(msg.value ?? '').slice(0, 4000) }) };
+    case 'connector_run': return { ok: piSend({ type: 'connector_run', req: String(msg.req || ''), tool: String(msg.tool || ''), args: msg.args && typeof msg.args === 'object' ? msg.args : {} }) };
+    case 'transcribe': return typeof msg.audio === 'string' && msg.audio.length < 11e6
+      ? { ok: piSend({ type: 'transcribe', audio: msg.audio, mime: String(msg.mime || ''), lang: prefs.whisperLang }) } : { ok: false };
+    default: return { ok: false };
+  }
+});
+
+// ---------- Tastenkürzel ----------
+function registerHotkeys() {
+  globalShortcut.unregisterAll();
+  const defs = { toggle: toggleWindow, look: () => { lookArmed = perms.cursor && !lookArmed; ui('look', { armed: lookArmed }); }, stop: () => { piSend({ type: 'stop' }); } };
+  for (const [name, fn] of Object.entries(defs)) {
+    let ok = false;
+    try { ok = globalShortcut.register(hotkeys[name], fn); } catch { ok = false; }
+    if (ok) delete hotkeyErrors[name]; else hotkeyErrors[name] = true;
+  }
+}
+
 // ---------- Start ----------
 if (!app.requestSingleInstanceLock()) app.quit();
 app.whenReady().then(() => {
-  // NUR DIESE 3 ZEILEN NEU HINZUFÜGEN (und oben unter hasNeighbor löschen):
-  screen.on('display-added', () => neighborCache.clear());
-  screen.on('display-removed', () => neighborCache.clear());
-  screen.on('display-metrics-changed', () => neighborCache.clear());
-
-  // ALLES HIERUNTER BLEIBT GENAU SO WIE ES WAR:
   loadSettings();
+  // Mikrofon nur erlauben, wenn der Schalter in Tools an ist (für die Sprach-Eingabe)
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media' && perms.mic));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media' && perms.mic);
   createWindow();
   startCursorTracking();
   connect();
-  globalShortcut.register(cfg.hotkey, toggleWindow);
-  globalShortcut.register(cfg.lookHotkey, () => {
-    lookArmed = perms.cursor && !lookArmed; ui('look', { armed: lookArmed });
-  });
-  globalShortcut.register(cfg.stopHotkey, () => { if (wsReady) ws.send(JSON.stringify({ type: 'stop' })); });
+  registerHotkeys();
 });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => app.quit());

@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('jarvis', {
-  send: (text) => ipcRenderer.invoke('command', text),
+  send: (text, attachments) => ipcRenderer.invoke('command', text, attachments || []),
   toggleLook: () => ipcRenderer.invoke('toggle-look'),
   stop: () => ipcRenderer.invoke('stop'),
   confirm: (id, ok) => ipcRenderer.send('confirm-response', { id, ok }),
@@ -15,7 +15,24 @@ contextBridge.exposeInMainWorld('jarvis', {
     dragEnd: () => ipcRenderer.send('drag-end'),
   },
   scan: () => ipcRenderer.invoke('scan'),
+  deepScan: () => ipcRenderer.invoke('deep-scan'),
+  cancelScan: () => ipcRenderer.invoke('scan-cancel'),
   pi: (msg) => ipcRenderer.invoke('pi', msg),
   perms: () => ipcRenderer.invoke('perms-get'),
   setPerm: (key, value) => ipcRenderer.invoke('perm-set', { key, value }),
+  prefs: () => ipcRenderer.invoke('prefs-get'),
+  setPref: (key, value) => ipcRenderer.invoke('pref-set', { key, value }),
+  resetPrefs: () => ipcRenderer.invoke('prefs-reset'),
+  setHotkey: (name, accel) => ipcRenderer.invoke('hotkey-set', { name, accel }),
+  resetPosition: () => ipcRenderer.invoke('reset-position'),
+  reconnect: () => ipcRenderer.invoke('reconnect'),
+  openData: () => ipcRenderer.invoke('open-data'),
+  attach: {
+    files: () => ipcRenderer.invoke('attach-files'),
+    folder: () => ipcRenderer.invoke('attach-folder'),
+    clipboard: () => ipcRenderer.invoke('attach-clipboard'),
+    screen: () => ipcRenderer.invoke('attach-screen'),
+    window: () => ipcRenderer.invoke('attach-window'),
+  },
+  local: (action) => ipcRenderer.invoke('local-action', action),
 });

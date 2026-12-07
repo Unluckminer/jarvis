@@ -47,3 +47,14 @@ if ($svc) { $ts = [string]$svc.Status }
 $ports = @(Get-NetTCPConnection -State Listen | Select-Object -ExpandProperty LocalPort | Sort-Object -Unique)
 @{ win = $win; tailscale = $ts; ports = $ports } | ConvertTo-Json -Compress -Depth 4
 `;
+
+// Installierte Programme (nur Name/Hersteller aus der Registry) + Hardware-Namen. Liest keine Dateien.
+exports.APPS_PS = String.raw`
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$paths = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+$apps = @(Get-ItemProperty $paths | Where-Object { $_.DisplayName -and -not $_.SystemComponent -and -not $_.ParentKeyName } |
+  Sort-Object DisplayName -Unique | Select-Object -First 400 @{n='name';e={[string]$_.DisplayName}}, @{n='publisher';e={[string]$_.Publisher}})
+$gpu = @(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name)
+@{ apps = $apps; hw = @{ gpu = $gpu } } | ConvertTo-Json -Compress -Depth 4
+`;

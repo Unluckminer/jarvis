@@ -3,13 +3,13 @@
   'use strict';
   const TAU = Math.PI * 2;
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const PAL = { cyan: [61, 240, 255], blue: [47, 123, 255], ok: [93, 255, 192], warn: [255, 183, 74], bad: [255, 93, 115], dim: [126, 164, 187] };
+  const PAL = { cyan: [61, 240, 255], blue: [47, 123, 255], ok: [93, 255, 192], warn: [255, 183, 74], bad: [255, 93, 115], dim: [126, 164, 187], violet: [176, 124, 255], pink: [255, 120, 200] };
   const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
   class Net {
     constructor(canvas, tip, opts = {}) {
       this.cv = canvas; this.ctx = canvas.getContext('2d'); this.tip = tip; this.box = canvas.parentElement;
-      this.mode = opts.mode || 'force'; this.labels = !!opts.labels;
+      this.mode = opts.mode || 'force'; this.labels = opts.labels === 'cats' ? 'cats' : !!opts.labels;
       this.nodes = new Map(); this.links = [];
       this.hover = null; this.pin = null; this.tipId = null;
       this.w = 0; this.h = 0; this.dpr = 1; this.t = 0; this.last = 0; this.raf = 0; this.active = false; this.until = 0;
@@ -183,7 +183,7 @@
         if (n.id === this.pin) {
           c.beginPath(); c.arc(n.x, n.y, r + 7, 0, TAU); c.strokeStyle = rgba(PAL.cyan, 0.8); c.lineWidth = 1; c.stroke();
         }
-        if (n.label && (this.labels || n.hub)) {
+        if (n.label && (this.labels === true || n.hub || (this.labels === 'cats' && (n.cat || n.id === this.pin || n.id === this.hover)))) {
           c.font = (n.hub ? '600 11px' : '10.5px') + ' Bahnschrift, "Segoe UI", sans-serif'; c.textAlign = 'center';
           c.fillStyle = rgba([216, 243, 255], (n.hub ? 0.95 : 0.75) * n.a);
           c.fillText(n.label, n.x, n.y + r + (n.hub ? 18 : 14));
@@ -226,5 +226,6 @@
       this.tip.style.top = Math.max(4, Math.min(this.h - th - 4, n.y - th / 2)) + 'px';
     }
   }
+  Net.setAccent = (rgb) => { PAL.cyan = rgb; };
   window.Net = Net;
 })();
