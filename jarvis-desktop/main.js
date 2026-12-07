@@ -1,4 +1,9 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, screen, desktopCapturer, clipboard, shell, dialog, nativeImage, Notification, session } = require('electron');
+// VORHER:
+// const { app, BrowserWindow, globalShortcut, ipcMain, screen, desktopCapturer, clipboard, shell, dialog, nativeImage, Notification, session } = require('electron');
+
+// NACHHER:
+const { app, BrowserWindow, globalShortcut, ipcMain, desktopCapturer, clipboard, shell, dialog, nativeImage, Notification, session } = require('electron');
+let screen = null;
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -706,6 +711,7 @@ function registerHotkeys() {
 // ---------- Start ----------
 if (!app.requestSingleInstanceLock()) app.quit();
 app.whenReady().then(() => {
+  screen = require('electron').screen;
   loadSettings();
   // Mikrofon nur erlauben, wenn der Schalter in Tools an ist (für die Sprach-Eingabe)
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media' && perms.mic));
