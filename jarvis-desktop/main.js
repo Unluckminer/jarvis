@@ -160,9 +160,7 @@ function hasNeighbor(d, side) {
   neighborCache.set(key, res);
   return res;
 }
-screen.on('display-added', () => neighborCache.clear());
-screen.on('display-removed', () => neighborCache.clear());
-screen.on('display-metrics-changed', () => neighborCache.clear());
+
 
 // Rastet an Außenkanten des Arbeitsbereichs ein (Kanten zu Nachbar-Monitoren bleiben frei).
 function magnet(x, y, d) {
@@ -712,6 +710,10 @@ function registerHotkeys() {
 if (!app.requestSingleInstanceLock()) app.quit();
 app.whenReady().then(() => {
   screen = require('electron').screen;
+  screen.on('display-added', () => neighborCache.clear());
+  screen.on('display-removed', () => neighborCache.clear());
+  screen.on('display-metrics-changed', () => neighborCache.clear());
+
   loadSettings();
   // Mikrofon nur erlauben, wenn der Schalter in Tools an ist (für die Sprach-Eingabe)
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media' && perms.mic));
@@ -723,3 +725,4 @@ app.whenReady().then(() => {
 });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => app.quit());
+
